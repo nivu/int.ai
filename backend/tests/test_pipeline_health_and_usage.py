@@ -205,6 +205,9 @@ class _FakeRedis:
         self.locks.discard(key)
         self.sets.pop(key, None)
 
+    def exists(self, key):
+        return 1 if key in self.locks else 0
+
     def smembers(self, key):
         return set(self.sets.get(key, set()))
 
@@ -246,6 +249,7 @@ def test_run_alert_check_emails_each_issue_once(monkeypatch):
     )
     redis = _FakeRedis()
     monkeypatch.setattr(ph, "_redis", lambda: redis)
+    monkeypatch.setattr(ph, "worker_alive", lambda: True)
     monkeypatch.setattr(ph, "_all_rows", lambda build: [{"id": "org1"}])
     monkeypatch.setattr(ph, "find_issues", lambda org_id: list(current["issues"]))
     monkeypatch.setattr(ph, "_auth_emails", lambda: {"u1": "admin@example.com"})
@@ -273,3 +277,51 @@ def test_run_alert_check_emails_each_issue_once(monkeypatch):
     current["issues"] = [stuck]  # stuck again later: alerted again
     assert ph.run_alert_check() == 1
     assert ph._ALERT_LOCK_KEY not in redis.locks  # lock released
+
+
+def test_run_alert_check_alerts_once_while_worker_is_down(monkeypatch):
+    import sys
+    import types
+
+    from app.services import pipeline_health as ph
+
+    alive = {"on": False}
+    down_alerts: list[list[str]] = []
+    issue_alerts: list[list[dict]] = []
+    monkeypatch.setitem(
+        sys.modules,
+        "app.services.email",
+        types.SimpleNamespace(
+            send_worker_down_alert=lambda recipients: down_alerts.append(recipients),
+            send_pipeline_alert=lambda recipients, issues: issue_alerts.append(issues),
+        ),
+    )
+    redis = _FakeRedis()
+    monkeypatch.setattr(ph, "_redis", lambda: redis)
+    monkeypatch.setattr(ph, "worker_alive", lambda: alive["on"])
+    monkeypatch.setattr(ph, "_all_rows", lambda build: [{"id": "org1"}, {"id": "org2"}])
+    stuck = {
+        "kind": "screening_stuck",
+        "application_id": "a1",
+        "session_id": None,
+        "occurred_at": "t0",
+    }
+    monkeypatch.setattr(ph, "find_issues", lambda org_id: [stuck] if org_id == "org1" else [])
+    monkeypatch.setattr(
+        ph, "_auth_emails", lambda: {"u1": "one@example.com", "u2": "two@example.com"}
+    )
+    monkeypatch.setattr(
+        ph, "_active_admin_user_ids", lambda org_id: {"u1"} if org_id == "org1" else {"u1", "u2"}
+    )
+
+    # Down: one worker alert to every org's admins, and the per-org check still runs.
+    assert ph.run_alert_check() == 2
+    assert down_alerts == [["one@example.com", "two@example.com"]]
+    assert issue_alerts == [[stuck]]
+    assert ph.run_alert_check() == 0  # still down: not repeated
+
+    alive["on"] = True
+    assert ph.run_alert_check() == 0  # recovered: nothing new
+    alive["on"] = False
+    assert ph.run_alert_check() == 1  # down again later: alerted again
+    assert len(down_alerts) == 2

@@ -524,6 +524,32 @@ def send_custom_email(
     return response["id"]
 
 
+def send_worker_down_alert(to_emails: list[str]) -> str:
+    """Tell admins that no background worker is answering: nothing is screened
+    or evaluated until it is restarted."""
+    body = """\
+<html>
+<body style="font-family: sans-serif; color: #1a1a1a;">
+  <p>The int.ai background worker is not responding. New applications will not
+  be screened and finished interviews will not be evaluated until it is
+  restarted. Submitted work is queued and runs once the worker is back.</p>
+  <p>Restart the <code>celery</code> service on Railway, then check that this
+  alert does not repeat an hour later.</p>
+  <br/>
+  <p>— int.ai</p>
+</body>
+</html>"""
+    response = resend.Emails.send(
+        {
+            "from": FROM_ADDRESS,
+            "to": to_emails,
+            "subject": "int.ai: background worker is not responding",
+            "html": body,
+        }
+    )
+    return response["id"]
+
+
 _ISSUE_LABELS = {
     "screening_failed": "Resume screening failed",
     "screening_stuck": "Resume never screened",

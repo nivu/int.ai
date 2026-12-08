@@ -335,6 +335,10 @@ jobs, and verify the recruiter sees only their assigned jobs.
    dashboard, **Then** the candidate appears under "Needs attention" with
    the reason and a Retry button, and the org's active admins receive one
    email about it within the next hourly check.
+5. **Given** the background worker has stopped answering, **When** the next
+   hourly check runs, **Then** every org's active admins receive one email
+   saying the worker is not responding; it is not repeated while the worker
+   stays down, and a later outage is alerted again.
 
 ---
 
@@ -1124,7 +1128,10 @@ Prohibitions:
   failed, applications still unscreened 15 minutes after submission, and
   interviews completed 15 minutes ago or more (within the last 30 days)
   without an evaluation report. The org's active admins MUST be emailed
-  hourly about problems that newly appeared, each problem once.
+  hourly about problems that newly appeared, each problem once. The same
+  hourly check MUST ping the background worker and, when no worker answers,
+  email every org's active admins once per outage; the worker MUST NOT be
+  relied on to report its own absence.
 
 ### Key Entities
 
