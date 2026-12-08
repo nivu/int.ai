@@ -13,8 +13,8 @@ def _failing_client():
     return client
 
 
-def test_model_is_not_the_retired_o1_mini():
-    assert evaluator._MODEL == "o4-mini"
+def test_model_is_not_a_retired_one():
+    assert evaluator._MODEL == "gpt-5-mini"
 
 
 @pytest.mark.parametrize("call", [evaluator._call_o1, evaluator._call_o1_text])
