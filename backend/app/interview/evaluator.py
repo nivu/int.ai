@@ -31,9 +31,9 @@ from app.services.usage import record_openai_chat, record_usage
 
 logger = logging.getLogger("int.ai")
 
-# o1-mini was retired by OpenAI (404 model_not_found), which made every
-# evaluation fall back to zero scores and "reject". o4-mini is its successor.
-_MODEL = "o4-mini"
+# o1-mini and then o4-mini were retired by OpenAI (404 model_not_found); each
+# time every evaluation failed. gpt-5-mini is the current small reasoning model.
+_MODEL = "gpt-5-mini"
 
 DIMENSIONS = [
     "technical_accuracy",

@@ -2,6 +2,14 @@
 
 import ssl
 
+# The OpenAI client imports its resource modules lazily on first use. The
+# screening and re-score tasks make their first embeddings and chat calls from
+# a thread pool, and two threads importing openai.resources.* at the same time
+# deadlock on Python's per-module import locks (_DeadlockError, 2026-12-08:
+# parsed resume fields were lost and re-scoring failed). Loading everything
+# here, in the worker's main process before it forks, means no child ever
+# imports under threads.
+import openai.resources  # noqa: F401
 from celery import Celery
 
 from app.config import settings
