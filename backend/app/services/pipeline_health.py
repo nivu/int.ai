@@ -14,7 +14,11 @@ Three kinds of problem, none of which the app surfaced before:
   used for them.
 
 ``find_issues`` feeds the dashboard's "Needs attention" list.
-``run_alert_check`` emails each org's active admins about issues they have
+``run_alert_check`` first pings the Celery worker over the broker: a worker
+that is not answering strands every org's queue at once, and the per-org
+checks only notice 15 minutes after a submission, which may be weeks away
+(the worker was found frozen for seven weeks in December 2026). It then
+emails each org's active admins about issues they have
 not been told about yet; ``alert_loop`` runs it hourly inside the API process
 (not the Celery worker, so a dead worker still gets reported). Which issues
 were already alerted is kept in Redis, so restarts and extra API replicas
@@ -56,6 +60,10 @@ _FAILURE_COLUMNS = ", screening_error, screening_failed_at"
 
 _ALERT_LOCK_KEY = "pipeline_alerts:lock"
 _ALERT_SENT_KEY = "pipeline_alerts:sent:{org_id}"
+# Set while the worker-down alert has been sent; cleared when a worker answers
+# again, so the next outage is alerted afresh.
+_WORKER_DOWN_KEY = "pipeline_alerts:worker_down"
+WORKER_PING_TIMEOUT_SECONDS = 5
 
 
 def _all_rows(build: Callable[[], Any]) -> list[dict[str, Any]]:
@@ -223,6 +231,13 @@ def unalerted(issues: list[dict[str, Any]], already_alerted: set[str]) -> list[d
     return [i for i in issues if issue_key(i) not in already_alerted]
 
 
+def worker_alive() -> bool:
+    """True if at least one Celery worker answers a ping over the broker."""
+    from app.worker import celery_app
+
+    return bool(celery_app.control.ping(timeout=WORKER_PING_TIMEOUT_SECONDS))
+
+
 def _redis():
     import redis
 
@@ -277,6 +292,31 @@ def run_alert_check() -> int:
         ]
         emails: dict[str, str] | None = None
         sent = 0
+        try:
+            if worker_alive():
+                r.delete(_WORKER_DOWN_KEY)
+            elif not r.exists(_WORKER_DOWN_KEY):
+                emails = _auth_emails()
+                recipients = sorted(
+                    {
+                        emails[uid]
+                        for org_id in org_ids
+                        for uid in _active_admin_user_ids(org_id)
+                        if emails.get(uid)
+                    }
+                )
+                if recipients:
+                    email_service.send_worker_down_alert(recipients)
+                    r.set(_WORKER_DOWN_KEY, "1")
+                    sent += 1
+                    logger.error(
+                        '{"event": "worker_down_alert_sent", "recipients": %d}', len(recipients)
+                    )
+                else:
+                    logger.error("No Celery worker is answering and no active admin to alert")
+        except Exception:
+            # Not recorded, so it is retried next hour; the per-org checks still run.
+            logger.exception("Worker liveness check failed")
         for org_id in org_ids:
             try:
                 issues = find_issues(org_id)
