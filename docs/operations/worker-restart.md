@@ -3,6 +3,35 @@
 ## Overview
 The Celery worker is now configured to automatically restart once per day at 3:00 AM to prevent memory leaks and ensure optimal performance.
 
+It is also restarted automatically when it stops answering. See
+[Self-healing](#self-healing-liveness-probe) below.
+
+## Self-healing (liveness probe)
+
+Redis is reached through Railway's public TCP proxy, which drops idle
+connections silently. Twice (2026-10-19, 2026-12-09) the worker sat alive but
+deaf for hours: its process was up, memory flat, but nothing was consumed and
+nothing was logged. Two layers now guard against this:
+
+1. **Broker socket settings** (`app/worker.py`): `socket_timeout`,
+   `socket_connect_timeout`, `socket_keepalive`, `retry_on_timeout` and
+   `health_check_interval` on both the broker and the result backend. A dead
+   connection becomes an error kombu reconnects from instead of an endless wait.
+2. **Supervisor probe** (`start_worker_with_cron.py`): every 5 minutes the
+   manager runs `celery -A app.worker inspect ping -t 20` from a fresh
+   connection. Two consecutive misses restart the worker (SIGTERM, then SIGKILL
+   after 30 s). Look for these log lines:
+   ```
+   [timestamp] Worker did not answer ping (1/2)
+   [timestamp] Worker unresponsive, restarting...
+   [timestamp] Worker answering again
+   ```
+
+The API's hourly pipeline check still emails admins ("int.ai: background
+worker is not responding") if no worker answers; with the probe in place that
+mail should be rare and should not repeat an hour later. If it does, check
+`railway logs -s celery` for the probe lines above.
+
 ## Files Created
 
 1. **`start_worker_with_cron.py`** (Recommended)
