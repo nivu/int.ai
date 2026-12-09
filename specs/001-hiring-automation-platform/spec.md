@@ -1131,7 +1131,11 @@ Prohibitions:
   hourly about problems that newly appeared, each problem once. The same
   hourly check MUST ping the background worker and, when no worker answers,
   email every org's active admins once per outage; the worker MUST NOT be
-  relied on to report its own absence.
+  relied on to report its own absence. The worker's supervisor MUST itself
+  ping the worker over the broker every few minutes and restart it after
+  consecutive unanswered pings, and the worker's broker connections MUST
+  carry a socket timeout so a connection dropped by the network surfaces as
+  an error instead of a silent hang.
 
 ### Key Entities
 
